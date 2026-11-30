@@ -11,7 +11,7 @@ from .database import db
 from .db_models import User
 from .profile_options import UNIVERSITY_AFFILIATIONS, RESEARCH_INTERESTS
 from .profile_links import PROFILE_LINK_FIELDS, normalize_profile_link
-from .records import researcher_records
+from .records import researcher_profile_data, researcher_edges
 
 users_bp = Blueprint("users", __name__)
 
@@ -25,27 +25,30 @@ def current_user():
 
 @users_bp.get("/users")
 def directory():
+    graph_view = request.args.get('view') == 'graph'
     query = request.args.get("q", "").strip()[:200]
     sort = 'joined' if request.args.get('sort') == 'joined' else 'name'
-    selected = {key: request.args.get(key, '').strip()[:255] for key in ('tag', 'institution', 'role')}
+    selected = {key: list(dict.fromkeys(value.strip()[:255] for value in request.args.getlist(key) if value.strip()))
+                for key in ('tag', 'institution', 'role')}
     # Only public metadata is needed to build facets and match whole interest tags.
     metadata = db.session.execute(db.select(User.username, User.institution, User.role, User.research_interests)).all()
     facets = {key: {} for key in selected}
     tagged_users = []
     for username, institution, role, interests in metadata:
         tags = {tag.strip() for tag in (interests or '').split(',') if tag.strip()}
-        if selected['tag'].casefold() in {tag.casefold() for tag in tags}:
+        if {value.casefold() for value in selected['tag']} & {tag.casefold() for tag in tags}:
             tagged_users.append(username)
         for key, values in (('tag', tags), ('institution', [institution]), ('role', [role])):
             for value in {value.strip().casefold(): value.strip() for value in values if value and value.strip()}.values():
                 option = facets[key].setdefault(value.casefold(), dict(value=value, count=0))
                 option['count'] += 1
-    for key, value in selected.items():
-        if value:
+    for key, values in selected.items():
+        for value in values:
             facets[key].setdefault(value.casefold(), dict(value=value, count=0))
 
     def directory_url(**changes):
-        params = dict(q=query, **selected, sort=sort if sort != 'name' else '')
+        params = dict(q=query, **selected, sort=sort if sort != 'name' else '',
+                      view='graph' if graph_view else '')
         params.update(changes)
         return url_for('users.directory', **{key: value for key, value in params.items() if value})
 
@@ -55,7 +58,7 @@ def directory():
         statement = statement.where(User.username.in_(tagged_users))
     for key, column in (('institution', User.institution), ('role', User.role)):
         if selected[key]:
-            statement = statement.where(func.lower(func.trim(column)) == selected[key].lower())
+            statement = statement.where(func.lower(func.trim(column)).in_([value.lower() for value in selected[key]]))
     if query:
         statement = statement.where(or_(*[
             column.icontains(query, autoescape=True) for column in
@@ -68,8 +71,23 @@ def directory():
     ordering = [func.lower(func.coalesce(User.name, User.username)), User.username]
     if sort == 'joined':
         ordering.insert(0, User.created_at.desc())
-    researchers = db.session.execute(statement.order_by(*ordering)
-                                    .offset((page - 1) * per_page).limit(per_page)).scalars().all()
+    all_users = db.session.execute(db.select(User).order_by(User.username)).scalars().all()
+    directory_data = dict(researchers=[dict(username=user.username, name=user.name or user.username,
+                                          institution=user.institution or '', role=user.role or '',
+                                          bio=user.bio or '', tags=user.interest_list, avatar_url=user.avatar_url,
+                                          created_at=user.created_at.isoformat() if user.created_at else '',
+                                          url=url_for('users.user', username=user.username)) for user in all_users],
+                          edges=researcher_edges(user.username for user in all_users))
+    graph_data = None
+    researchers = []
+    if graph_view:
+        matched = set(db.session.execute(statement.with_only_columns(User.username)).scalars())
+        graph_data = dict(nodes=[dict(id=user.username, name=user.name or user.username,
+                                     url=url_for('users.user', username=user.username), matched=user.username in matched)
+                                 for user in all_users], edges=directory_data['edges'])
+    else:
+        researchers = db.session.execute(statement.order_by(*ordering)
+                                        .offset((page - 1) * per_page).limit(per_page)).scalars().all()
     return render_template("users.html", researchers=researchers, query=query,
                            selected_filters=selected, filter_groups=[dict(key=key, label=label,
                            options=sorted(facets[key].values(), key=lambda option: option['value'].casefold()))
@@ -77,7 +95,13 @@ def directory():
                            directory_url=directory_url, directory_total=len(metadata), sort=sort,
                            has_filters=bool(query or any(selected.values())),
                            total=total, page=page, pages=pages,
+                           graph_view=graph_view, graph_data=graph_data, directory_data=directory_data,
                            title="Researchers | Michigan Research Hub")
+
+
+@users_bp.get("/users/graph")
+def graph():
+    return redirect(url_for('users.directory', **{**request.args.to_dict(flat=False), 'view': 'graph'}))
 
 
 @users_bp.get("/profile")
@@ -96,8 +120,17 @@ def user(username):
         abort(404)
     if username != user.username:
         return redirect(url_for("users.user", username=user.username), code=301)
+    research_groups, shared_counts = researcher_profile_data(user.username)
+    collaborators = []
+    if shared_counts:
+        collaborators = [dict(user=collaborator, count=shared_counts[collaborator.username])
+                         for collaborator in db.session.execute(
+                             db.select(User).where(User.username.in_(shared_counts))).scalars()]
+        collaborators.sort(key=lambda item: (-item['count'],
+                                             (item['user'].name or item['user'].username).casefold(),
+                                             item['user'].username))
     return render_template("profile.html", user=user, interests=user.interest_list,
-                           research_groups=researcher_records(user.username),
+                           research_groups=research_groups, collaborators=collaborators,
                            is_owner=session.get("username") == user.username,
                            title=f"{user.name or 'Researcher'} | Michigan Research Hub")
 

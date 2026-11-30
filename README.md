@@ -187,6 +187,16 @@ records first in each group. Use the researcher's current username; update credi
 if an account changes its username. Credits for accounts that have not registered
 yet still load, but their profile links return 404 until the account exists.
 
+Profiles also list registered collaborators credited on the same research entries,
+ranked by the number of shared entries across all four catalogs. Each entry counts
+once per collaborator, even if a username is repeated. Ties sort alphabetically by
+display name, then username. Ordinary author names are not matched to profiles.
+Profile research lists and collaborator counts are cached in memory per server
+process. Requests check YAML file metadata and rebuild the shared index only when
+files are added, changed, or removed (or after a server restart). Account details
+are still read from the database, so profile edits and newly registered
+collaborators appear immediately. No database migration or manual refresh is needed.
+
 Missing contributors are labeled “Contributor not specified”; no affiliation or
 publication type is inferred. Malformed records fail with the source filename
 and a validation message rather than silently disappearing.

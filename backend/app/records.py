@@ -1,5 +1,8 @@
 """Load the editable YAML catalog without a database or generated data files."""
 from datetime import date
+from collections import Counter
+from copy import deepcopy
+from functools import lru_cache
 from pathlib import Path
 import re
 from urllib.parse import quote, urlsplit
@@ -87,19 +90,61 @@ def research_entries():
             for kind in KINDS for entry in catalog_entries(kind)]
 
 
+def _research_signature():
+    """Check metadata only; file additions, edits and removals invalidate the index."""
+    files = []
+    for kind in KINDS:
+        folder = RECORDS_ROOT / kind
+        for path in sorted([*folder.glob('*.yaml'), *folder.glob('*.yml')]):
+            stat = path.stat()
+            files.append((str(path), stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size))
+    return str(RECORDS_ROOT.resolve()), tuple(files)
+
+
+@lru_cache(maxsize=1)
+def _researcher_index(signature):
+    """Build all profile research and collaboration counts once per catalog version.
+
+    Only derived public record data is cached. Account data stays in the database.
+    The signature is the cache key; errors while loading are never cached.
+    """
+    index = {}
+    for kind in KINDS:
+        records = load_records(kind)
+        records.sort(key=lambda record: (-date.fromisoformat(record['last_updated']).toordinal(), record.get('title', record.get('name', '')).casefold()))
+        for record in records:
+            authors = {name for author in record.get('authors', [])
+                       if (name := author_username(author))}
+            entry = dict(title=record.get('title', record.get('name')), summary=record['summary'],
+                         author_usernames=sorted(authors), updated=record['last_updated'],
+                         url=f"/{kind}/{record['id']}")
+            for username in authors:
+                groups, counts = index.setdefault(username, ([], Counter()))
+                if not groups or groups[-1]['kind'] != kind:
+                    groups.append(dict(kind=kind, label=kind.capitalize(), records=[]))
+                groups[-1]['records'].append(entry)
+                counts.update(authors - {username})
+    return index
+
+
+def researcher_profile_data(username):
+    """Reuse the current index, returning an isolated copy for this request."""
+    return deepcopy(_researcher_index(_research_signature()).get(username.lower(), ([], Counter())))
+
+
 def researcher_records(username):
     """Find explicit username credits across catalogs without matching names."""
-    groups = []
-    for kind in KINDS:
-        records = [record for record in load_records(kind)
-                   if username.lower() in {author_username(author) for author in record.get('authors', [])}]
-        records.sort(key=lambda record: (-date.fromisoformat(record['last_updated']).toordinal(), record.get('title', record.get('name', '')).casefold()))
-        if records:
-            groups.append(dict(kind=kind, label=kind.capitalize(), records=[
-                dict(title=record.get('title', record.get('name')), summary=record['summary'],
-                     updated=record['last_updated'], url=f"/{kind}/{record['id']}")
-                for record in records]))
-    return groups
+    return researcher_profile_data(username)[0]
+
+
+def researcher_edges(usernames):
+    """One undirected edge per pair of registered coauthors, weighted by records."""
+    registered = set(usernames)
+    index = _researcher_index(_research_signature())
+    return [dict(source=username, target=other, count=count)
+            for username in sorted(registered)
+            for other, count in sorted(index.get(username, ([], {}))[1].items())
+            if other in registered and username < other]
 
 
 def record_details(kind, record):

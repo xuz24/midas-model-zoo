@@ -1,4 +1,7 @@
 from types import SimpleNamespace
+import json
+from urllib.parse import parse_qs, urlsplit
+from html.parser import HTMLParser
 import unittest
 from unittest.mock import patch
 
@@ -44,6 +47,37 @@ class UserDirectoryTests(unittest.TestCase):
         self.assertIn('<span>B</span>', html)
         for text in ('private-alice@example.org', 'private-google-alice', 'Edit profile'):
             self.assertNotIn(text, html)
+
+    def test_multiselect_filters_and_toggle_links_preserve_other_selections(self):
+        query = [('tag', 'Machine learning'), ('tag', 'Public health'), ('view', 'graph')]
+        html = self.client.get('/users', query_string=query).get_data(as_text=True)
+        data = json.loads(html.split('<script id="researcher-graph-data" type="application/json">')[1].split('</script>')[0])
+        self.assertTrue(all(node['matched'] for node in data['nodes']))
+        class Links(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.links = []
+            def handle_starttag(self, tag, attrs):
+                attrs = dict(attrs)
+                if tag == 'a' and attrs.get('aria-current') == 'true':
+                    self.links.append(parse_qs(urlsplit(attrs['href']).query))
+        links = Links()
+        links.feed(html)
+        self.assertTrue(any(link.get('tag') == ['Public health'] and link.get('view') == ['graph'] for link in links.links))
+        self.assertTrue(any(link.get('tag') == ['Machine learning'] and link.get('view') == ['graph'] for link in links.links))
+        query += [('q', 'archives')]
+        filtered = self.client.get('/users', query_string=query).get_data(as_text=True)
+        data = json.loads(filtered.split('<script id="researcher-graph-data" type="application/json">')[1].split('</script>')[0])
+        self.assertEqual([node['id'] for node in data['nodes'] if node['matched']], ['alice'])
+
+    def test_dynamic_directory_payload_only_contains_public_profile_fields(self):
+        html = self.client.get('/users?q=alice').get_data(as_text=True)
+        data = json.loads(html.split('<script id="researcher-directory-data" type="application/json">')[1].split('</script>')[0])
+        self.assertEqual(len(data['researchers']), 2)
+        allowed = {'username', 'name', 'institution', 'role', 'bio', 'tags', 'avatar_url', 'created_at', 'url'}
+        for user in data['researchers']:
+            self.assertEqual(set(user), allowed)
+        self.assertIn('id="researcher-directory"', html)
 
     def test_searches_public_fields_case_insensitively(self):
         for query in ('  ALICE  ', 'smith', 'michigan', 'professor', 'digital humanities', 'archives'):

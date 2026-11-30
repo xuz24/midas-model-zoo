@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_profile.html" import identity, biography, research_interests, account_email, platform_badge %}
+{% from "_profile.html" import identity, biography, research_interests, account_email, platform_badge, avatar %}
 {% block content %}
 <div class="container profile-content">
   <a class="profile-directory-link" href="{{ url_for('users.directory') }}">← Explore researchers</a>
@@ -45,6 +45,25 @@
         {% else %}
         <p class="profile-empty">{% if is_owner %}Research that credits @{{ user.username }} will appear here.{% else %}No research credits yet.{% endif %}</p>
         {% endfor %}
+      </section>
+      <section class="profile-card" aria-labelledby="profile-collaborators-title">
+        <h2 id="profile-collaborators-title">Collaborators</h2>
+        {% if collaborators %}
+        <p class="profile-empty">Researchers credited on shared research, most common first.</p>
+        <ol class="profile-collaborators">
+          {% for collaborator in collaborators %}
+          <li>
+            <a href="{{ url_for('users.user', username=collaborator.user.username) }}">
+              {{ avatar(collaborator.user) }}
+              <span><strong>{{ collaborator.user.name or collaborator.user.username }}</strong><span class="profile-collaborator-username">@{{ collaborator.user.username }}</span></span>
+            </a>
+            <span class="profile-collaborator-count">{{ collaborator.count }} shared {{ 'entry' if collaborator.count == 1 else 'entries' }}</span>
+          </li>
+          {% endfor %}
+        </ol>
+        {% else %}
+        <p class="profile-empty">No collaborators yet. Researchers with profiles who share research credits will appear here.</p>
+        {% endif %}
       </section>
       <div class="profile-explore"><div><h2>Find your next connection.</h2><p>Explore work from across the research community.</p></div><a class="button button-secondary" href="{{ url_for('home') }}#explore">Explore research <span aria-hidden="true">→</span></a></div>
     </div>
