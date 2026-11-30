@@ -11,11 +11,36 @@ from sqlalchemy.orm import Session
 
 from backend.app import app
 from backend.app.db_models import User
-from backend.app.demo import seed_researchers
-from backend.app.records import KINDS, load_records, researcher_records
+from backend.app.demo import seed_researchers, seed_graph_demo
+from backend.app.records import KINDS, load_records, researcher_records, researcher_edges
 
 
 class DemoTests(unittest.TestCase):
+    def test_large_graph_is_minimal_repeatable_and_preserves_accounts(self):
+        engine = create_engine('sqlite:///:memory:')
+        self.addCleanup(engine.dispose)
+        User.__table__.create(engine)
+        with Session(engine) as session, tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            session.add(User(username='demo_network_001', google_sub='real-account', name='Keep me'))
+            session.commit()
+            self.assertEqual(seed_graph_demo(session, root), (179, 360))
+            self.assertEqual(seed_graph_demo(session, root), (0, 0))
+            self.assertEqual(session.get(User, 'demo_network_001').name, 'Keep me')
+            demo = session.get(User, 'demo_network_002')
+            self.assertIsNone(demo.bio)
+            self.assertIsNone(demo.email)
+            usernames = session.scalars(select(User.username)).all()
+            with patch('backend.app.records.RECORDS_ROOT', root):
+                records = [record for kind in KINDS for record in load_records(kind)]
+                self.assertEqual(len(records), 360)
+                self.assertFalse(any('@demo_network_001' in record['authors'] for record in records))
+                edges = researcher_edges(usernames)
+                self.assertGreater(len(edges), 800)
+                connected = {edge[key] for edge in edges for key in ('source', 'target')}
+                self.assertNotIn('demo_network_015', connected)
+                self.assertIn('demo_network_002', connected)
+
     def test_seed_is_repeatable_and_preserves_existing_profiles(self):
         engine = create_engine('sqlite:///:memory:')
         self.addCleanup(engine.dispose)
@@ -76,7 +101,7 @@ class DemoTests(unittest.TestCase):
             self.assertNotIn('Edit profile', html)
             for kind in KINDS:
                 for record in load_records(kind):
-                    if record['id'].startswith('demo-'):
+                    if record['id'].startswith('demo-') and not record['id'].startswith('demo-network-'):
                         self.assertEqual(client.get(f"/{kind}/{record['id']}").status_code, 200)
             self.assertEqual(len(researcher_records('demo_priya')), 4)
 

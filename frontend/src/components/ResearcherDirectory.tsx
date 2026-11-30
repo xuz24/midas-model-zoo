@@ -25,6 +25,8 @@ function ResearcherCard({ user }: { user: Researcher }) {
 
 export function ResearcherDirectory({ researchers, edges }: { researchers: Researcher[]; edges: GraphEdge[] }) {
   const [state, setState] = useState(() => readDirectoryState(window.location.search));
+  const [graphVisited, setGraphVisited] = useState(state.view === 'graph');
+  useEffect(() => { if (state.view === 'graph') setGraphVisited(true); }, [state.view]);
   useEffect(() => {
     const restore = () => setState(readDirectoryState(window.location.search));
     window.addEventListener('popstate', restore);
@@ -73,7 +75,7 @@ export function ResearcherDirectory({ researchers, edges }: { researchers: Resea
       {hasFilters && <button type="button" className="catalog-filter-reset" onClick={clear}>Clear filters</button>}
     </aside>
     <div className="catalog-results">
-      <div hidden={state.view !== 'graph'}><ResearcherGraph nodes={nodes} edges={edges} matches={matches}/></div>
+      {(graphVisited || state.view === 'graph') && <div hidden={state.view !== 'graph'}><ResearcherGraph nodes={nodes} edges={edges} matches={matches}/></div>}
       {state.view === 'cards' && <>
         <div className="model-grid">{pagination.items.map(user => <ResearcherCard user={user} key={user.username}/>)}</div>
         <Pagination {...pagination} onChange={page => update({ page })}/>

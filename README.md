@@ -128,6 +128,14 @@ on existing fictional demo accounts, run
 `.venv/bin/python -m flask --app backend.app prepare-demo --refresh-links`.
 This updates only the links on accounts with matching demo identities.
 
+For a larger graph, generate 180 minimal fictional researchers and 360 shared
+records with `.venv/bin/python -m flask --app backend.app prepare-demo --large-graph`.
+Open `/users?view=graph` to explore clusters, connections between clusters, and
+isolated nodes. The command preserves existing profiles and records and can be
+rerun. Generated `records/*/demo-network-*.yaml` files stay local and are ignored
+by Git. Researchers use the `demo_network_` username prefix; no bios or external
+links are added.
+
 ## Troubleshooting startup
 
 - **Missing `.venv` or Python dependencies:** repeat the virtual environment and
@@ -218,7 +226,38 @@ The homepage research grid and all four catalogs show 24 records per page, with
 Previous/Next controls and a visible result range when there is more than one
 page. Search and filters apply to the full collection before pagination. Changing
 search, filters, or sort order returns to page one. Catalog pagination runs in the
-browser and resets on refresh; the researcher directory uses `?page=` links.
+browser and resets on refresh; the researcher directory preserves its state in
+the URL and updates without a page reload.
+
+The researcher graph uses two native Canvas layers. `frontend/src/graph/scene.ts`
+caches community assignments, coordinates, adjacency maps, and a `d3-quadtree`
+index. `canvas.ts` batches drawing by style, culls offscreen geometry (including
+correctly retaining edges crossing the viewport), and redraws on demand with
+`requestAnimationFrame`. Hover and selection redraw only the interaction layer.
+`interactions.ts` handles native pointer and keyboard events; camera changes stay
+in refs outside React's rendering cycle. Search and multi-select filters dim
+nonmatches without invalidating the layout. Names appear when zoomed in, hovered,
+or selected. Click to select, Shift-click for multiple selections, then use the
+profile links below the graph.
+
+The existing weighted community detection feeds `graph/forceLayout.ts`. Using
+only `d3-force`, it computes independent layouts inside each community, places
+community supernodes according to their shared-record connections, and runs a
+short anchored refinement of bridge endpoints. Rectangular group boundaries are
+not drawn. Final coordinates are cached by researcher IDs and edge weights;
+filter, camera, and display-name changes do not restart the force simulations.
+Simulations stop before rendering and never run during interaction.
+
+Networks above 400 researchers initially show community summaries and aggregated
+connections. Click a community or zoom in to reveal individual researchers;
+names appear at a closer zoom threshold that increases with network size.
+Hover and selection still reveal names immediately after the hover delay.
+
+Browser checks on the local 188-node, 1,005-edge demo measured approximately
+0.2 ms median CPU time submitting a base redraw's Canvas drawing calls; this
+excludes browser compositing/GPU time and is not an FPS guarantee. Hover caused
+zero base redraws. Tests cover spatial queries, constant-size glyphs, crossing
+edges, scene caching, and stopping the frame loop when idle (`cd frontend && npm test`).
 
 The homepage combines all four catalogs. Search, sorting, and empty states work
 without a database. The `/submit` page previews the research submission fields;

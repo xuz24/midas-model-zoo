@@ -1,46 +1,95 @@
+import { forceCommunityLayout, type LayoutCoordinate } from './graph/forceLayout.ts';
+
 export type GraphNode = { id: string; name: string; url: string; matched: boolean };
 export type GraphEdge = { source: string; target: string; count: number };
 export type GraphData = { nodes: GraphNode[]; edges: GraphEdge[] };
+export const clusterColors = ['#246798', '#9c557b', '#39816c', '#a16a25', '#7162a7', '#277d87', '#9a654f', '#596e3c'];
 
-// Layout depends on identities and connections, never on the active filters.
-export function layoutGraph(nodes: GraphNode[], edges: GraphEdge[]) {
-  const points = nodes.map((node, i) => {
-    const angle = i * Math.PI * (3 - Math.sqrt(5));
-    const radius = Math.sqrt((i + 0.5) / Math.max(nodes.length, 1));
-    return { ...node, x: 480 + Math.cos(angle) * radius * 390, y: 320 + Math.sin(angle) * radius * 240 };
-  });
-  const indices = new Map(points.map((node, i) => [node.id, i]));
-  const links = edges.flatMap(edge => {
-    const source = indices.get(edge.source), target = indices.get(edge.target);
-    return source === undefined || target === undefined ? [] : [{ source, target }];
-  });
-  // Bound the iteration budget for larger directories while retaining every node.
-  const iterations = Math.max(12, Math.min(160, Math.floor(40000 / Math.max(points.length, 1))));
-  for (let step = 0; step < iterations; step++) {
-    const forces = points.map(node => ({ x: (480 - node.x) * 0.012, y: (320 - node.y) * 0.012 }));
-    for (let i = 0; i < points.length; i++) {
-      for (let j = i + 1; j < points.length; j++) {
-        const dx = points[i].x - points[j].x, dy = points[i].y - points[j].y;
-        const distance = Math.max(Math.hypot(dx, dy), 1);
-        const force = 1600 / (distance * distance);
-        const fx = dx / distance * force, fy = dy / distance * force;
-        forces[i].x += fx; forces[i].y += fy;
-        forces[j].x -= fx; forces[j].y -= fy;
-      }
+export function graphNeighbors(nodes: GraphNode[], edges: GraphEdge[]) {
+  const neighbors = new Map(nodes.map(node => [node.id, new Map<string, number>()]));
+  for (const edge of edges) {
+    if (edge.source === edge.target || !neighbors.has(edge.source) || !neighbors.has(edge.target) || edge.count <= 0) continue;
+    for (const [source, target] of [[edge.source, edge.target], [edge.target, edge.source]]) {
+      const adjacent = neighbors.get(source)!;
+      adjacent.set(target, (adjacent.get(target) || 0) + edge.count);
     }
-    for (const { source, target } of links) {
-      const dx = points[target].x - points[source].x, dy = points[target].y - points[source].y;
-      const distance = Math.max(Math.hypot(dx, dy), 1);
-      const force = (distance - 100) * 0.025;
-      const fx = dx / distance * force, fy = dy / distance * force;
-      forces[source].x += fx; forces[source].y += fy;
-      forces[target].x -= fx; forces[target].y -= fy;
-    }
-    const cooling = 1 - step / iterations * 0.8;
-    points.forEach((node, i) => {
-      node.x = Math.max(55, Math.min(905, node.x + Math.max(-8, Math.min(8, forces[i].x)) * cooling));
-      node.y = Math.max(40, Math.min(580, node.y + Math.max(-8, Math.min(8, forces[i].y)) * cooling));
-    });
   }
-  return points;
+  return neighbors;
+}
+
+// Weighted community detection visits adjacent nodes only; it never builds an N² matrix.
+// Removing a node's degree before scoring a move gives the modularity gain.
+export function graphCommunities(nodes: GraphNode[], edges: GraphEdge[]) {
+  const neighbors = graphNeighbors(nodes, edges);
+  const ids = [...neighbors.keys()].sort();
+  const communities = new Map(ids.map(id => [id, id]));
+  const degrees = new Map(ids.map(id => [id, [...neighbors.get(id)!.values()].reduce((sum, weight) => sum + weight, 0)]));
+  const totals = new Map(degrees);
+  const totalWeight = [...degrees.values()].reduce((sum, degree) => sum + degree, 0);
+  if (!totalWeight) return communities;
+  for (let pass = 0; pass < 20; pass++) {
+    let changed = false;
+    for (const id of ids) {
+      const degree = degrees.get(id)!;
+      if (!degree) continue;
+      const original = communities.get(id)!;
+      const weights = new Map<string, number>();
+      for (const [other, weight] of neighbors.get(id)!) {
+        const community = communities.get(other)!;
+        weights.set(community, (weights.get(community) || 0) + weight);
+      }
+      totals.set(original, totals.get(original)! - degree);
+      let best = original;
+      let bestGain = (weights.get(original) || 0) - degree * (totals.get(original) || 0) / totalWeight;
+      for (const [candidate, weight] of weights) {
+        const gain = weight - degree * (totals.get(candidate) || 0) / totalWeight;
+        if (gain > bestGain + 1e-9) { best = candidate; bestGain = gain; }
+      }
+      communities.set(id, best);
+      totals.set(best, (totals.get(best) || 0) + degree);
+      changed ||= best !== original;
+    }
+    if (!changed) break;
+  }
+  return communities;
+}
+
+const coordinateCache = new Map<string, Map<string, LayoutCoordinate>>();
+// Coordinates are keyed only by topology and record weights, not filters or labels.
+export function layoutGraph(nodes: GraphNode[], edges: GraphEdge[]) {
+  const key = JSON.stringify([nodes.map(node => node.id).sort(),
+    edges.map(edge => [edge.source, edge.target, edge.count]).sort((a, b) => String(a).localeCompare(String(b)))]);
+  let positions = coordinateCache.get(key);
+  if (!positions) {
+    positions = forceCommunityLayout(nodes, edges, graphCommunities(nodes, edges), graphNeighbors(nodes, edges));
+    coordinateCache.set(key, positions);
+    if (coordinateCache.size > 4) coordinateCache.delete(coordinateCache.keys().next().value!);
+  }
+  return nodes.map(node => ({ ...node, ...positions.get(node.id)! }));
+}
+
+export type GraphPoint = ReturnType<typeof layoutGraph>[number];
+export type GraphCamera = { zoom: number; x: number; y: number };
+export function projectGraph(points: GraphPoint[], camera: GraphCamera) {
+  return points.map(node => ({ ...node, x: 480 + (node.x - camera.x) * camera.zoom, y: 320 + (node.y - camera.y) * camera.zoom }));
+}
+
+// A path can contain many disconnected line segments. Grouping equal styles keeps
+// all connections while avoiding a separate DOM element for every shared pair.
+export function graphEdgePaths(points: GraphPoint[], edges: GraphEdge[], matches: Set<string>, active: string | null) {
+  const byId = new Map(points.map(point => [point.id, point]));
+  const batches = new Map<string, { d: string; width: number; muted: boolean; bridge: boolean; count: number }>();
+  for (const edge of edges) {
+    const source = byId.get(edge.source), target = byId.get(edge.target);
+    if (!source || !target) continue;
+    const muted = !matches.has(source.id) || !matches.has(target.id) || (active !== null && edge.source !== active && edge.target !== active);
+    const bridge = source.cluster !== target.cluster;
+    const width = Math.min(5, 1 + Math.floor(Math.log2(Math.max(1, edge.count))));
+    const key = `${width}-${muted}-${bridge}`;
+    const batch = batches.get(key) || { d: '', width, muted, bridge, count: 0 };
+    batch.d += `M${source.x.toFixed(1)},${source.y.toFixed(1)}L${target.x.toFixed(1)},${target.y.toFixed(1)}`;
+    batch.count++;
+    batches.set(key, batch);
+  }
+  return [...batches.entries()].map(([key, batch]) => ({ key, ...batch }));
 }
