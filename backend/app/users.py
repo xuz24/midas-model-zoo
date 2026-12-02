@@ -77,7 +77,7 @@ def directory():
     researchers = []
     if graph_view:
         matched = set(db.session.execute(statement.with_only_columns(User.username)).scalars())
-        graph_data = dict(nodes=[dict(id=user.username, name=user.name or user.username,
+        graph_data = dict(nodes=[dict(id=str(user.id), username=user.username, name=user.name or user.username,
                                       url=url_for('users.user', username=user.username), matched=user.username in matched)
                                   for user in all_users], edges=directory_data['edges'])
     else:
