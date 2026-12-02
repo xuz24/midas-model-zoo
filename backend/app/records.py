@@ -127,11 +127,11 @@ def researcher_records(username):
     """Find explicit username credits across catalogs without matching names."""
     return researcher_profile_data(username)[0]
 
-def researcher_edges(usernames):
-    """One undirected edge per pair of registered coauthors, weighted by records."""
-    registered = set(usernames)
+def researcher_edges(user_ids):
+    """Resolve YAML username credits to stable database IDs, without caching accounts."""
+    registered = set(user_ids)
     index = _researcher_index(_research_signature())
-    return [dict(source=username, target=other, count=count)
+    return [dict(source=str(user_ids[username]), target=str(user_ids[other]), count=count)
             for username in sorted(registered)
             for other, count in sorted(index.get(username, ([], {}))[1].items())
             if other in registered and username < other]

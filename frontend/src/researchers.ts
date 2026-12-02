@@ -1,5 +1,5 @@
 export type Researcher = {
-  username: string; name: string; institution: string; role: string; bio: string;
+  id: string; username: string; name: string; institution: string; role: string; bio: string;
   tags: string[]; avatar_url: string | null; created_at: string; url: string;
 };
 export type DirectoryState = {

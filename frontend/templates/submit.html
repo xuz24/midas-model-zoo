@@ -23,8 +23,6 @@
 <div class="container submission-layout">
   <section class="submission-fields" aria-label="Research submission preview">
     <p class="submission-notice" id="submission-notice"><strong>Page preview</strong> Information entered here is not saved or sent. The Submit research button has no action yet.</p>
-    <form method="post">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <fieldset>
       <legend><span class="submission-step">01</span> Research details</legend>
       <label for="research-kind">Research type</label>
@@ -115,7 +113,7 @@
       <li><strong>Models</strong> — trained models and their applications.</li>
       <li><strong>Datasets</strong> — collections that support research.</li>
       <li><strong>Papers</strong> — publications and preprints.</li>
-      <li><strong>Software</strong> — research tools, packages, and libraries.</li
+      <li><strong>Software</strong> — research tools, packages, and libraries.</li>
     </ul>
     <h3>Give readers a starting point</h3>
     <p>Use a descriptive title, credit your collaborators, and include a stable link where people can learn more.</p>

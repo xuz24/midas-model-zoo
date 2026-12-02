@@ -1,16 +1,15 @@
 import os
 import json
-import secrets
 from pathlib import Path
 
 from flask import Flask, abort, redirect, render_template, url_for
-from flask_wtf.csrf import CSRFProtect
 from dotenv import load_dotenv
 
 from .records import catalog_entries, KINDS, load_records, research_entries, record_details
 from .github import repository_path, fetch_repository
 from .auth import auth_bp
-from .database import db, migrate
+from .database import db, migrate, csrf
+from .config import configure_security
 from .users import users_bp
 
 BASE_DIR = Path(__file__).resolve().parents[2]
@@ -25,10 +24,7 @@ app = Flask(
     static_folder=str(frontend / "static"),
 )
 
-# Production Configuration
-app.config["SECRET_KEY"] = os.environ.get("FLASK_SECRET_KEY")
-if not app.config["SECRET_KEY"]:
-    app.config["SECRET_KEY"] = secrets.token_hex(32)
+configure_security(app)
 
 app.config["GOOGLE_CLIENT_ID"] = os.environ.get("GOOGLE_CLIENT_ID", "")
 app.config["SQLALCHEMY_DATABASE_URI"] = os.environ.get(
@@ -36,13 +32,7 @@ app.config["SQLALCHEMY_DATABASE_URI"] = os.environ.get(
     "sqlite:///research.db"
 )
 
-# CSRF Protection
-csrf = CSRFProtect(app)
-
-# Session Security
-app.config["SESSION_COOKIE_SECURE"] = os.environ.get("SESSION_COOKIE_SECURE", "False").lower() == "true"
-app.config["SESSION_COOKIE_HTTPONLY"] = True
-app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+csrf.init_app(app)
 
 db.init_app(app)
 migrate.init_app(app, db)
@@ -52,6 +42,10 @@ app.register_blueprint(users_bp)
 
 from .demo import prepare_demo
 app.cli.add_command(prepare_demo)
+
+from .admin import grant_admin, revoke_admin
+app.cli.add_command(grant_admin)
+app.cli.add_command(revoke_admin)
 
 @app.context_processor
 def frontend_assets():

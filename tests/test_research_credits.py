@@ -32,6 +32,9 @@ class ResearchCreditTests(unittest.TestCase):
         database = patch('backend.app.users.db', SimpleNamespace(select=select, session=self.database))
         database.start()
         self.addCleanup(database.stop)
+        auth_database = patch('backend.app.auth.db', SimpleNamespace(select=select, session=self.database))
+        auth_database.start()
+        self.addCleanup(auth_database.stop)
         self.client = app.test_client()
 
     def write_record(self, kind, record_id, authors, updated='2026-11-15'):
@@ -62,10 +65,12 @@ class ResearchCreditTests(unittest.TestCase):
         initial, _ = graph(page=2)
         self.assertEqual(len(initial['nodes']), 27)
         self.assertTrue(all(node['matched'] for node in initial['nodes']))
-        self.assertEqual(initial['edges'], [dict(source='alice', target='bob', count=4)])
+        ids = {node['username']: node['id'] for node in initial['nodes']}
+        self.assertEqual(initial['edges'], [dict(source=ids['alice'], target=ids['bob'], count=4)])
+        self.assertTrue(all(identifier.isdigit() for identifier in ids.values()))
         filtered, html = graph(q='alice', tag='Climate', institution='Michigan', role='Professor')
         self.assertEqual(len(filtered['nodes']), 27)
-        self.assertEqual([n['id'] for n in filtered['nodes'] if n['matched']], ['alice'])
+        self.assertEqual([n['id'] for n in filtered['nodes'] if n['matched']], [ids['alice']])
         self.assertEqual(filtered['edges'], initial['edges'])
         self.assertIn('name="view" value="graph"', html)
         self.assertIn('view=graph', html)
@@ -88,6 +93,8 @@ class ResearchCreditTests(unittest.TestCase):
             self.write_record(kind, f'{kind}-credited', ['Named Author', '@ALICE', '@alice', '@bob'])
             self.write_record(kind, f'{kind}-unrelated', ['Alice', 'alice', '@alice_other'])
         alice = User(username='alice', google_sub='alice-sub', email='private@example.org')
+        self.database.add(alice)
+        self.database.commit()
         with patch('backend.app.users.db.session.get', return_value=alice):
             response = self.client.get('/user/alice')
         self.assertEqual(response.status_code, 200)
@@ -211,8 +218,10 @@ class ResearchCreditTests(unittest.TestCase):
 
     def test_empty_profile_explains_username_credits_to_owner(self):
         alice = User(username='alice', google_sub='alice-sub')
+        self.database.add(alice)
+        self.database.commit()
         with self.client.session_transaction() as session:
-            session['username'] = 'alice'
+            session['user_id'] = alice.id
         with patch('backend.app.users.db.session.get', return_value=alice):
             html = self.client.get('/user/alice').get_data(as_text=True)
         self.assertIn('Research that credits @alice will appear here.', html)

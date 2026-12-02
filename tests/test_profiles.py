@@ -1,3 +1,6 @@
+from types import SimpleNamespace
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session
 import unittest
 from unittest.mock import patch
 from werkzeug.datastructures import MultiDict
@@ -12,11 +15,23 @@ class ProfileTests(unittest.TestCase):
         self.user = User(username='researcher', google_sub='example-sub',
                          name='Example Researcher', email='private@example.org',
                          research_interests=' Vision, , Climate , ', bio='A research biography.')
+        engine = create_engine('sqlite:///:memory:')
+        User.__table__.create(engine)
+        database = Session(engine, expire_on_commit=False)
+        self.database = database
+        database.add_all([self.user, User(username='other_researcher', google_sub='other')])
+        database.commit()
+        self.addCleanup(engine.dispose)
+        self.addCleanup(database.close)
+        for module in ('users', 'auth'):
+            patcher = patch(f'backend.app.{module}.db', SimpleNamespace(select=select, session=database))
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def test_profile_redirects_to_shared_page(self):
         with self.client.session_transaction() as session:
-            session['username'] = self.user.username
-        with patch('backend.app.users.db.session.get', return_value=self.user):
+            session['user_id'] = self.user.id
+        with self.database.no_autoflush:
             response = self.client.get('/profile')
             owner = self.client.get('/user/researcher').get_data(as_text=True)
         self.assertEqual(response.status_code, 302)
@@ -31,8 +46,8 @@ class ProfileTests(unittest.TestCase):
                 with self.client.session_transaction() as session:
                     session.clear()
                     if username:
-                        session['username'] = username
-                with patch('backend.app.users.db.session.get', return_value=self.user):
+                        session['user_id'] = 2
+                with self.database.no_autoflush:
                     response = self.client.get('/user/researcher')
                 self.assertEqual(response.status_code, 200)
                 html = response.get_data(as_text=True)
@@ -44,8 +59,8 @@ class ProfileTests(unittest.TestCase):
         self.user.bio = None
         self.user.research_interests = None
         with self.client.session_transaction() as session:
-            session['username'] = self.user.username
-        with patch('backend.app.users.db.session.get', return_value=self.user):
+            session['user_id'] = self.user.id
+        with self.database.no_autoflush:
             owner = self.client.get('/user/researcher').get_data(as_text=True)
             with self.client.session_transaction() as session:
                 session.clear()
@@ -58,7 +73,7 @@ class ProfileTests(unittest.TestCase):
 
     def sign_in_for_edit(self):
         with self.client.session_transaction() as session:
-            session['username'] = self.user.username
+            session['user_id'] = self.user.id
 
     def test_profile_links_save_restore_display_and_clear(self):
         self.sign_in_for_edit()
@@ -70,7 +85,7 @@ class ProfileTests(unittest.TestCase):
             'website_url': 'https://example.org/portfolio',
         }
         data = {'username': 'researcher', 'name': 'Example Researcher', **links}
-        with patch('backend.app.users.db.session.get', return_value=self.user), \
+        with self.database.no_autoflush, \
                 patch('backend.app.users.db.session.add'), \
                 patch('backend.app.users.db.session.commit'):
             response = self.client.post('/setup-profile?edit=1', data=data)
@@ -104,7 +119,7 @@ class ProfileTests(unittest.TestCase):
                           'https://example.org/\nunsafe', 'https://example.org/' + 'x' * 2048)
         for value in invalid_values:
             with self.subTest(value=value), \
-                    patch('backend.app.users.db.session.get', return_value=self.user), \
+                    self.database.no_autoflush, \
                     patch('backend.app.users.db.session.commit') as commit:
                 response = self.client.post('/setup-profile', data={
                     'username': 'researcher', 'name': 'Example Researcher', 'website_url': value})
@@ -122,7 +137,7 @@ class ProfileTests(unittest.TestCase):
                           ('additional_link_label', ''),
                           ('additional_link_url', 'https://example.org/blog'),
                           ('additional_link_label', ''), ('additional_link_url', '')])
-        with patch('backend.app.users.db.session.get', return_value=self.user), \
+        with self.database.no_autoflush, \
                 patch('backend.app.users.db.session.add'), \
                 patch('backend.app.users.db.session.commit'):
             response = self.client.post('/setup-profile', data=data)
@@ -149,7 +164,7 @@ class ProfileTests(unittest.TestCase):
     def test_saved_other_link_is_editable_in_more_links(self):
         self.sign_in_for_edit()
         self.user.other_url = 'https://example.org/original'
-        with patch('backend.app.users.db.session.get', return_value=self.user), \
+        with self.database.no_autoflush, \
                 patch('backend.app.users.db.session.add'), \
                 patch('backend.app.users.db.session.commit'):
             html = self.client.get('/setup-profile?edit=1').get_data(as_text=True)
@@ -172,7 +187,7 @@ class ProfileTests(unittest.TestCase):
         for label, url in (('Unsafe', 'javascript:alert(1)'), ('Missing URL', ''),
                            ('x' * 81, 'https://example.org')):
             with self.subTest(label=label), \
-                    patch('backend.app.users.db.session.get', return_value=self.user), \
+                    self.database.no_autoflush, \
                     patch('backend.app.users.db.session.commit') as commit:
                 response = self.client.post('/setup-profile', data={
                     'username': 'researcher', 'name': 'Example Researcher',
@@ -189,7 +204,7 @@ class ProfileTests(unittest.TestCase):
         self.sign_in_for_edit()
         self.user.institution = 'University of Michigan'
         self.user.research_interests = 'Machine learning, Public health'
-        with patch('backend.app.users.db.session.get', return_value=self.user):
+        with self.database.no_autoflush:
             response = self.client.get('/setup-profile?edit=1')
         html = response.get_data(as_text=True)
         self.assertEqual(response.status_code, 200)
@@ -206,7 +221,7 @@ class ProfileTests(unittest.TestCase):
                           ('research_interests', 'Machine learning'),
                           ('research_interests', 'Public health'),
                           ('research_interests', 'Machine learning')])
-        with patch('backend.app.users.db.session.get', return_value=self.user), \
+        with self.database.no_autoflush, \
                 patch('backend.app.users.db.session.add'), \
                 patch('backend.app.users.db.session.commit') as commit:
             response = self.client.post('/setup-profile?edit=1', data=data)
@@ -214,7 +229,7 @@ class ProfileTests(unittest.TestCase):
         commit.assert_called_once()
         self.assertEqual(self.user.institution, 'University of Michigan')
         self.assertEqual(self.user.interest_list, ['Machine learning', 'Public health'])
-        with patch('backend.app.users.db.session.get', return_value=self.user):
+        with self.database.no_autoflush:
             html = self.client.get('/user/researcher').get_data(as_text=True)
         self.assertIn('University affiliation', html)
         self.assertIn('University of Michigan', html)
@@ -224,7 +239,7 @@ class ProfileTests(unittest.TestCase):
         self.sign_in_for_edit()
         for invalid in ({'institution': 'Other university'}, {'research_interests': 'Invalid, topic'}):
             with self.subTest(invalid=invalid), \
-                    patch('backend.app.users.db.session.get', return_value=self.user), \
+                    self.database.no_autoflush, \
                     patch('backend.app.users.db.session.commit') as commit:
                 response = self.client.post('/setup-profile', data={
                     'username': 'researcher', 'name': 'Example Researcher', **invalid})
@@ -239,7 +254,7 @@ class ProfileTests(unittest.TestCase):
                           ('research_interests', 'Digital humanities'),
                           ('research_interests', 'DIGITAL HUMANITIES'),
                           ('custom_interest', 'Urban planning')])
-        with patch('backend.app.users.db.session.get', return_value=self.user), \
+        with self.database.no_autoflush, \
                 patch('backend.app.users.db.session.add'), \
                 patch('backend.app.users.db.session.commit'):
             response = self.client.post('/setup-profile', data=data)
@@ -253,7 +268,7 @@ class ProfileTests(unittest.TestCase):
 
     def test_rejects_oversized_custom_interest(self):
         self.sign_in_for_edit()
-        with patch('backend.app.users.db.session.get', return_value=self.user), \
+        with self.database.no_autoflush, \
                 patch('backend.app.users.db.session.commit') as commit:
             response = self.client.post('/setup-profile', data={
                 'username': 'researcher', 'name': 'Example Researcher', 'custom_interest': 'x' * 81})
@@ -262,7 +277,7 @@ class ProfileTests(unittest.TestCase):
 
     def test_optional_choices_can_be_cleared(self):
         self.sign_in_for_edit()
-        with patch('backend.app.users.db.session.get', return_value=self.user), \
+        with self.database.no_autoflush, \
                 patch('backend.app.users.db.session.add'), \
                 patch('backend.app.users.db.session.commit'):
             response = self.client.post('/setup-profile', data={
@@ -283,7 +298,7 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(self.user.picture_url, picture)
         commit.assert_called_once()
-        with patch('backend.app.users.db.session.get', return_value=self.user):
+        with self.database.no_autoflush:
             html = self.client.get('/user/researcher').get_data(as_text=True)
         self.assertIn('data-profile-picture', html)
         self.assertIn(picture, html)
@@ -309,7 +324,7 @@ class ProfileTests(unittest.TestCase):
         for picture in (None, '', 'javascript:alert(1)', 'http://example.org/photo.png'):
             with self.subTest(picture=picture):
                 self.user.picture_url = picture
-                with patch('backend.app.users.db.session.get', return_value=self.user):
+                with self.database.no_autoflush:
                     html = self.client.get('/user/researcher').get_data(as_text=True)
                 self.assertNotIn('data-profile-picture', html)
                 self.assertIn('<span>E</span>', html)
@@ -323,7 +338,7 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response.headers['Location'], '/')
         with self.client.session_transaction() as session:
-            self.assertEqual(session['username'], 'researcher')
+            self.assertEqual(session['user_id'], self.user.id)
             self.assertEqual(session['email'], 'private@example.org')
             self.assertNotIn('pending_user', session)
 
@@ -336,6 +351,48 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response.headers['Location'], '/profile')
         with self.client.session_transaction() as session:
-            self.assertEqual(session['username'], 'researcher')
+            self.assertEqual(session['user_id'], self.user.id)
             self.assertEqual(session['email'], 'private@example.org')
             self.assertNotIn('pending_user', session)
+
+    def test_registered_username_is_readonly_and_forged_changes_are_rejected(self):
+        self.sign_in_for_edit()
+        html = self.client.get('/setup-profile').get_data(as_text=True)
+        username_input = html.split('id="profile-username"', 1)[1].split('>', 1)[0]
+        self.assertIn('readonly', username_input)
+        response = self.client.post('/setup-profile', data={
+            'username': 'renamed_researcher', 'name': 'Changed Name'})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('Usernames cannot be changed after registration.', response.get_data(as_text=True))
+        self.database.expire_all()
+        self.assertEqual(self.user.username, 'researcher')
+        self.assertEqual(self.user.name, 'Example Researcher')
+
+    def test_pending_account_can_choose_username_once(self):
+        with self.client.session_transaction() as session:
+            session['pending_user'] = {'google_sub': 'new-google', 'name': 'New Person'}
+        html = self.client.get('/setup-profile').get_data(as_text=True)
+        self.assertNotIn('readonly', html.split('id="profile-username"', 1)[1].split('>', 1)[0])
+        response = self.client.post('/setup-profile', data={'username': 'NEW_person', 'name': 'New Person'})
+        self.assertEqual(response.status_code, 302)
+        new_user = self.database.scalar(select(User).filter_by(username='new_person'))
+        self.assertIsNotNone(new_user)
+        with self.client.session_transaction() as session:
+            self.assertEqual(session['user_id'], new_user.id)
+            self.assertNotIn('pending_user', session)
+        self.assertEqual(self.client.get('/profile').location, '/user/new_person')
+
+    def test_pending_account_cannot_claim_registered_username(self):
+        with self.client.session_transaction() as session:
+            session['pending_user'] = {'google_sub': 'new-google'}
+        response = self.client.post('/setup-profile', data={'username': 'researcher', 'name': 'New Person'})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('That username is already taken.', response.get_data(as_text=True))
+
+    def test_stale_session_redirects_to_home(self):
+        with self.client.session_transaction() as session:
+            session['user_id'] = 999999
+        response = self.client.get('/profile')
+        self.assertEqual(response.location, '/')
+        with self.client.session_transaction() as session:
+            self.assertNotIn('user_id', session)

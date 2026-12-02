@@ -23,6 +23,9 @@ class UserDirectoryTests(unittest.TestCase):
         mocked = patch('backend.app.users.db', database)
         mocked.start()
         self.addCleanup(mocked.stop)
+        auth_database = patch('backend.app.auth.db', database)
+        auth_database.start()
+        self.addCleanup(auth_database.stop)
         self.client = app.test_client()
         self.session.add_all([
             User(username='alice', google_sub='private-google-alice', name='Alice Smith',
@@ -68,13 +71,13 @@ class UserDirectoryTests(unittest.TestCase):
         query += [('q', 'archives')]
         filtered = self.client.get('/users', query_string=query).get_data(as_text=True)
         data = json.loads(filtered.split('<script id="researcher-graph-data" type="application/json">')[1].split('</script>')[0])
-        self.assertEqual([node['id'] for node in data['nodes'] if node['matched']], ['alice'])
+        self.assertEqual([node['username'] for node in data['nodes'] if node['matched']], ['alice'])
 
     def test_dynamic_directory_payload_only_contains_public_profile_fields(self):
         html = self.client.get('/users?q=alice').get_data(as_text=True)
         data = json.loads(html.split('<script id="researcher-directory-data" type="application/json">')[1].split('</script>')[0])
         self.assertEqual(len(data['researchers']), 2)
-        allowed = {'username', 'name', 'institution', 'role', 'bio', 'tags', 'avatar_url', 'created_at', 'url'}
+        allowed = {'id', 'username', 'name', 'institution', 'role', 'bio', 'tags', 'avatar_url', 'created_at', 'url'}
         for user in data['researchers']:
             self.assertEqual(set(user), allowed)
         self.assertIn('id="researcher-directory"', html)
@@ -95,7 +98,7 @@ class UserDirectoryTests(unittest.TestCase):
                 with self.client.session_transaction() as session:
                     session.clear()
                     if viewer:
-                        session['username'] = viewer
+                        session['user_id'] = self.session.scalar(select(User.id).filter_by(username=viewer))
                 for username in ('alice', 'bob'):
                     response = self.client.get('/user/' + username)
                     self.assertEqual(response.status_code, 200)
@@ -170,8 +173,8 @@ class UserDirectoryTests(unittest.TestCase):
 
     def test_sorting_uses_shared_catalog_controls_and_preserves_filters(self):
         from datetime import datetime
-        self.session.get(User, 'alice').created_at = datetime(2026, 1, 1)
-        self.session.get(User, 'bob').created_at = datetime(2026, 11, 1)
+        self.session.scalar(select(User).filter_by(username='alice')).created_at = datetime(2026, 1, 1)
+        self.session.scalar(select(User).filter_by(username='bob')).created_at = datetime(2026, 11, 1)
         self.session.commit()
         default = self.client.get('/users').get_data(as_text=True)
         recent = self.client.get('/users?sort=joined').get_data(as_text=True)

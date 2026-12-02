@@ -40,8 +40,8 @@ export function ResearcherDirectory({ researchers, edges }: { researchers: Resea
     setState(next);
   };
   const filtered = useMemo(() => filterResearchers(researchers, state), [researchers, state]);
-  const matches = useMemo(() => new Set(filtered.map(user => user.username)), [filtered]);
-  const nodes = useMemo(() => researchers.map(user => ({ id: user.username, name: user.name, url: user.url, matched: true })), [researchers]);
+  const matches = useMemo(() => new Set(filtered.map(user => user.id)), [filtered]);
+  const nodes = useMemo(() => researchers.map(user => ({ id: user.id, username: user.username, name: user.name, url: user.url, matched: true })), [researchers]);
   const pagination = paginate(filtered, state.page);
   const hasFilters = !!(state.query || facetKeys.some(key => state[key].length));
   const clear = () => update({ query: '', tag: [], institution: [], role: [] });
@@ -77,7 +77,7 @@ export function ResearcherDirectory({ researchers, edges }: { researchers: Resea
     <div className="catalog-results">
       {(graphVisited || state.view === 'graph') && <div hidden={state.view !== 'graph'}><ResearcherGraph nodes={nodes} edges={edges} matches={matches}/></div>}
       {state.view === 'cards' && <>
-        <div className="model-grid">{pagination.items.map(user => <ResearcherCard user={user} key={user.username}/>)}</div>
+        <div className="model-grid">{pagination.items.map(user => <ResearcherCard user={user} key={user.id}/>)}</div>
         <Pagination {...pagination} onChange={page => update({ page })}/>
         {!filtered.length && <div className="empty-state"><h2>{hasFilters ? 'No researchers found' : 'The community is growing'}</h2>
           <p>{hasFilters ? 'Try a different name or clear your filters.' : 'Researcher profiles will appear here as people join.'}</p>

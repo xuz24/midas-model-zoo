@@ -3,9 +3,9 @@ import test from 'node:test';
 import { directorySearch, filterResearchers, readDirectoryState, researcherFacets, toggleFacet } from '../src/researchers.ts';
 
 const users = [
-  { username: 'alice', name: 'Alice', institution: 'Michigan', role: 'Professor', bio: 'Studies archives', tags: ['Climate', 'History'], created_at: '2026-01-01', url: '/user/alice', avatar_url: null },
-  { username: 'bob', name: 'Bob', institution: 'Michigan', role: 'Student', bio: 'Health research', tags: ['Health'], created_at: '2026-02-01', url: '/user/bob', avatar_url: null },
-  { username: 'carol', name: 'Carol', institution: 'Stanford', role: 'Professor', bio: 'Climate science', tags: ['Climate'], created_at: '2026-03-01', url: '/user/carol', avatar_url: null },
+  { id: '101', username: 'alice', name: 'Alice', institution: 'Michigan', role: 'Professor', bio: 'Studies archives', tags: ['Climate', 'History'], created_at: '2026-01-01', url: '/user/alice', avatar_url: null },
+  { id: '102', username: 'bob', name: 'Bob', institution: 'Michigan', role: 'Student', bio: 'Health research', tags: ['Health'], created_at: '2026-02-01', url: '/user/bob', avatar_url: null },
+  { id: '103', username: 'carol', name: 'Carol', institution: 'Stanford', role: 'Professor', bio: 'Climate science', tags: ['Climate'], created_at: '2026-03-01', url: '/user/carol', avatar_url: null },
 ];
 const ids = state => filterResearchers(users, state).map(user => user.username);
 

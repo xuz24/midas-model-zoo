@@ -34,7 +34,7 @@ function createScene(nodes: GraphData['nodes'], edges: GraphData['edges']) {
   const clusters = [...groups.values()];
   for (const group of clusters) { group.x /= group.size; group.y /= group.size; }
   const communityPoints = new Map(clusters.map(group => [group.id, { id: `community:${group.id}`, name: group.isolated ? 'Unconnected' : `Group ${group.id + 1}`,
-    url: '', matched: true, x: group.x, y: group.y, cluster: group.id, isolated: group.isolated }]));
+    username: '', url: '', matched: true, x: group.x, y: group.y, cluster: group.id, isolated: group.isolated }]));
   const aggregate = new Map<string, SceneEdge>();
   for (const link of links) {
     if (!link.bridge) continue;
@@ -53,7 +53,7 @@ export type GraphScene = ReturnType<typeof createScene>;
 const sceneCache = new Map<string, GraphScene>();
 export function getGraphScene(nodes: GraphData['nodes'], edges: GraphData['edges']) {
   // Match flags are deliberately excluded: filtering cannot invalidate geometry.
-  const key = JSON.stringify([nodes.map(({ id, name, url }) => [id, name, url]).sort((a, b) => a[0].localeCompare(b[0])),
+  const key = JSON.stringify([nodes.map(({ id, username, name, url }) => [id, username, name, url]).sort((a, b) => a[0].localeCompare(b[0])),
     edges.map(edge => [edge.source, edge.target, edge.count]).sort((a, b) => String(a).localeCompare(String(b)))]);
   let scene = sceneCache.get(key);
   if (!scene) { scene = createScene(nodes, edges); sceneCache.set(key, scene); }

@@ -4,7 +4,7 @@ import { getGraphScene, visibleNodes, viewportBounds, toScreen, toWorld, hitNode
 import { drawBase, GraphCanvasRenderer } from '../src/graph/canvas.ts';
 import { semanticZoom } from '../src/graph/detail.ts';
 
-const nodes = Array.from({ length: 180 }, (_, i) => ({ id: `node${i}`, name: `Person ${i}`, url: `/user/node${i}`, matched: true }));
+const nodes = Array.from({ length: 180 }, (_, i) => ({ id: `node${i}`, name: `Person ${i}`, username: `user${i}`, url: `/user/node${i}`, matched: true }));
 const edges = nodes.slice(1).map((node, i) => ({ source: nodes[i].id, target: node.id, count: i % 4 + 1 }));
 const scene = getGraphScene(nodes, edges);
 const view = { width: 960, height: 640 };
@@ -18,6 +18,24 @@ function context() {
 test('scene cache survives new object identities and filter changes', () => {
   assert.equal(getGraphScene(nodes.map(node => ({ ...node, matched: false })), edges.map(edge => ({ ...edge }))), scene);
   assert.notEqual(getGraphScene(nodes, [...edges, { source: 'node0', target: 'node4', count: 3 }]), scene);
+});
+
+test('stable account IDs preserve graph geometry when usernames change', () => {
+  const users = [
+    { id: '101', username: 'alice', name: 'Alice', url: '/user/alice', matched: true },
+    { id: '102', username: 'bob', name: 'Bob', url: '/user/bob', matched: true },
+  ];
+  const links = [{ source: '101', target: '102', count: 3 }];
+  const original = getGraphScene(users, links);
+  const renamed = getGraphScene(users.map(user => user.id === '101'
+    ? { ...user, username: 'alice_new', url: '/user/alice_new' } : user), links);
+  assert.equal(renamed.edges.length, 1);
+  assert.equal(renamed.byId.get('101').username, 'alice_new');
+  assert.equal(renamed.byId.get('101').url, '/user/alice_new');
+  const geometry = scene => scene.points.map(({ id, x, y }) => ({ id, x, y }));
+  assert.deepEqual(geometry(renamed), geometry(original));
+  const updatedLabel = getGraphScene(users.map(user => ({ ...user, username: 'updated' })), links);
+  assert.equal(updatedLabel.byId.get('101').username, 'updated');
 });
 
 test('quadtree culling agrees with a full scan and hit radii remain fixed at every zoom', () => {
@@ -90,7 +108,7 @@ test('hover redraws only the interaction layer and the frame loop stops when idl
 });
 
 test('large-network overview expands communities before revealing names without changing coordinates', () => {
-  const nodes = Array.from({ length: 420 }, (_, i) => ({ id: `large${i}`, name: `Researcher ${i}`, url: `/user/large${i}`, matched: true }));
+  const nodes = Array.from({ length: 420 }, (_, i) => ({ id: `large${i}`, name: `Researcher ${i}`, username: `user${i}`, url: `/user/large${i}`, matched: true }));
   const edges = [];
   for (let group = 0; group < 28; group++) for (let a = 0; a < 15; a++) for (let b = a + 1; b < 15; b++) {
     edges.push({ source: nodes[group * 15 + a].id, target: nodes[group * 15 + b].id, count: 1 });

@@ -25,7 +25,7 @@ def seed_researchers(session, refresh_links=False):
     for entry in entries:
         # Fixture identities can never match a Google account's numeric subject.
         subject = f"demo:{entry['username']}"
-        existing = session.get(User, entry['username'])
+        existing = session.scalar(db.select(User).filter_by(username=entry['username']))
         if existing is not None:
             if refresh_links and existing.google_sub == subject:
                 for field in [name for name, _, _ in PROFILE_LINK_FIELDS] + ['additional_links']:
@@ -53,7 +53,7 @@ def seed_graph_demo(session, records_root=RECORDS_ROOT):
             number = team * 15 + member + 1
             username = f'demo_network_{number:03}'
             subject = f'demo:{username}'
-            user = session.get(User, username)
+            user = session.scalar(db.select(User).filter_by(username=username))
             if user is None:
                 # Preserve renamed demo accounts and any existing real accounts.
                 if session.scalar(db.select(User).filter_by(google_sub=subject)) is not None:

@@ -1,6 +1,6 @@
 import { forceCommunityLayout, type LayoutCoordinate } from './graph/forceLayout.ts';
 
-export type GraphNode = { id: string; name: string; url: string; matched: boolean };
+export type GraphNode = { id: string; username: string; name: string; url: string; matched: boolean };
 export type GraphEdge = { source: string; target: string; count: number };
 export type GraphData = { nodes: GraphNode[]; edges: GraphEdge[] };
 export const clusterColors = ['#246798', '#9c557b', '#39816c', '#a16a25', '#7162a7', '#277d87', '#9a654f', '#596e3c'];

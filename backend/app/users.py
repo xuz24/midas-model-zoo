@@ -3,7 +3,7 @@ from math import ceil
 from itertools import zip_longest
 from sqlalchemy import func, or_
 
-from flask import Blueprint, request, abort, session, redirect, url_for, render_template, flash
+from flask import Blueprint, request, abort, session, redirect, url_for, render_template, flash, g
 from sqlalchemy.exc import IntegrityError
 
 from .auth import sign_in_user
@@ -67,18 +67,18 @@ def directory():
     if sort == 'joined':
         ordering.insert(0, User.created_at.desc())
     all_users = db.session.execute(db.select(User).order_by(User.username)).scalars().all()
-    directory_data = dict(researchers=[dict(username=user.username, name=user.name or user.username,
+    directory_data = dict(researchers=[dict(id=str(user.id), username=user.username, name=user.name or user.username,
                                            institution=user.institution or '', role=user.role or '',
                                            bio=user.bio or '', tags=user.interest_list, avatar_url=user.avatar_url,
                                            created_at=user.created_at.isoformat() if user.created_at else '',
                                            url=url_for('users.user', username=user.username)) for user in all_users],
-                           edges=researcher_edges(user.username for user in all_users))
+                           edges=researcher_edges({user.username: str(user.id) for user in all_users}))
     graph_data = None
     researchers = []
     if graph_view:
-        matched = set(db.session.execute(statement.with_only_columns(User.username)).scalars())
+        matched = set(db.session.execute(statement.with_only_columns(User.id)).scalars())
         graph_data = dict(nodes=[dict(id=str(user.id), username=user.username, name=user.name or user.username,
-                                      url=url_for('users.user', username=user.username), matched=user.username in matched)
+                                      url=url_for('users.user', username=user.username), matched=user.id in matched)
                                   for user in all_users], edges=directory_data['edges'])
     else:
         researchers = db.session.execute(statement.order_by(*ordering)
@@ -194,3 +194,42 @@ def setup_profile():
             errors["research_interests"] = "Choose up to 20 research interests."
         elif any(not interest or len(interest) > 80 or re.search(r"[,\x00-\x1f\x7f]", interest) for interest in selected_interests):
             errors["research_interests"] = "Use 1–80 characters per interest, without commas or control characters."
+        fields["username"] = fields["username"].lower()
+        # YAML author credits still depend on usernames until relational authorship lands.
+        if user.id is not None and fields["username"] != user.username:
+            errors["username"] = "Usernames cannot be changed after registration."
+        elif not re.fullmatch(r"[a-z][a-z0-9_]{2,29}", fields["username"]):
+            errors["username"] = "Use 3–30 letters, numbers, or underscores, starting with a letter."
+        elif fields["username"] != user.username and db.session.scalar(db.select(User).where(User.username == fields["username"])):
+            errors["username"] = "That username is already taken. Choose another."
+        for name, limit in {"name": 255, "institution": 255, "role": 255,
+                            "research_interests": 1000, "bio": 2000}.items():
+            if len(fields[name]) > limit:
+                errors[name] = f"Use {limit} characters or fewer."
+        if not fields["name"]:
+            errors["name"] = "Enter your name."
+        if not errors:
+            for name, value in fields.items():
+                setattr(user, name, value)
+            user.additional_links = additional_links
+            user.other_url = ""
+            db.session.add(user)
+            try:
+                db.session.commit()
+            except IntegrityError:
+                db.session.rollback()
+                errors["username"] = "That username or account was just registered. Choose another username or sign in again."
+            else:
+                sign_in_user(user)
+                flash("Your profile has been saved.", "success")
+                return redirect(url_for("users.profile"))
+
+    return render_template("setup_profile.html", user=user, fields=fields, errors=errors,
+                           profile_link_fields=PROFILE_LINK_FIELDS,
+                           additional_links=additional_links,
+                           editing=request.args.get("edit") == "1",
+                           university_affiliations=UNIVERSITY_AFFILIATIONS,
+                           research_interest_options=RESEARCH_INTERESTS,
+                           selected_interests=selected_interests,
+                           custom_interests=[interest for interest in selected_interests if interest not in RESEARCH_INTERESTS],
+                           title="Your profile | Michigan Research Hub"), 400 if errors else 200

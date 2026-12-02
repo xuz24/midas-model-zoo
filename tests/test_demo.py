@@ -26,20 +26,20 @@ class DemoTests(unittest.TestCase):
             session.commit()
             self.assertEqual(seed_graph_demo(session, root), (179, 360))
             self.assertEqual(seed_graph_demo(session, root), (0, 0))
-            self.assertEqual(session.get(User, 'demo_network_001').name, 'Keep me')
-            demo = session.get(User, 'demo_network_002')
+            self.assertEqual(session.scalar(select(User).filter_by(username='demo_network_001')).name, 'Keep me')
+            demo = session.scalar(select(User).filter_by(username='demo_network_002'))
             self.assertIsNone(demo.bio)
             self.assertIsNone(demo.email)
-            usernames = session.scalars(select(User.username)).all()
+            user_ids = {user.username: str(user.id) for user in session.scalars(select(User)).all()}
             with patch('backend.app.records.RECORDS_ROOT', root):
                 records = [record for kind in KINDS for record in load_records(kind)]
                 self.assertEqual(len(records), 360)
                 self.assertFalse(any('@demo_network_001' in record['authors'] for record in records))
-                edges = researcher_edges(usernames)
+                edges = researcher_edges(user_ids)
                 self.assertGreater(len(edges), 800)
                 connected = {edge[key] for edge in edges for key in ('source', 'target')}
-                self.assertNotIn('demo_network_015', connected)
-                self.assertIn('demo_network_002', connected)
+                self.assertNotIn(user_ids['demo_network_015'], connected)
+                self.assertIn(user_ids['demo_network_002'], connected)
 
     def test_seed_is_repeatable_and_preserves_existing_profiles(self):
         engine = create_engine('sqlite:///:memory:')
@@ -51,9 +51,9 @@ class DemoTests(unittest.TestCase):
             session.commit()
             self.assertEqual(seed_researchers(session), 5)
             self.assertEqual(seed_researchers(session), 0)
-            self.assertEqual(session.get(User, 'demo_maya').name, 'Existing account')
-            self.assertEqual(session.get(User, 'real_researcher').name, 'Real researcher')
-            priya = session.get(User, 'demo_priya')
+            self.assertEqual(session.scalar(select(User).filter_by(username='demo_maya')).name, 'Existing account')
+            self.assertEqual(session.scalar(select(User).filter_by(username='real_researcher')).name, 'Real researcher')
+            priya = session.scalar(select(User).filter_by(username='demo_priya'))
             self.assertEqual(priya.google_sub, 'demo:demo_priya')
             self.assertIsNone(priya.email)
             self.assertEqual(priya.created_at.year, 2026)
@@ -64,7 +64,7 @@ class DemoTests(unittest.TestCase):
             self.assertEqual(priya.website_url, 'https://example.org/custom')
             seed_researchers(session, refresh_links=True)
             self.assertEqual(priya.website_url, 'https://example.org/demo/priya/portfolio')
-            self.assertIsNone(session.get(User, 'demo_maya').github_url)
+            self.assertIsNone(session.scalar(select(User).filter_by(username='demo_maya')).github_url)
 
     def test_fresh_checkout_migrates_without_env_or_google_credentials(self):
         root = Path(__file__).resolve().parents[1]

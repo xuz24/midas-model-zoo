@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { graphCommunities, graphEdgePaths, layoutGraph, projectGraph } from '../src/researcherGraph.ts';
 
-const nodes = Array.from({ length: 35 }, (_, i) => ({ id: `person${i}`, name: `Person ${i}`, url: `/user/person${i}`, matched: true }));
+const nodes = Array.from({ length: 35 }, (_, i) => ({ id: `person${i}`, name: `Person ${i}`, username: `user${i}`, url: `/user/person${i}`, matched: true }));
 const edges = [{ source: 'person0', target: 'person1', count: 2 }];
 
 test('graph keeps all nodes including isolated researchers within the viewport', () => {
@@ -20,7 +20,7 @@ test('muting filtered nodes never changes the network layout', () => {
 });
 
 function clusteredNetwork() {
-  const nodes = Array.from({ length: 122 }, (_, i) => ({ id: `researcher${String(i).padStart(3, '0')}`, name: `Researcher ${i}`, url: `/user/researcher${i}`, matched: true }));
+  const nodes = Array.from({ length: 122 }, (_, i) => ({ id: `researcher${String(i).padStart(3, '0')}`, name: `Researcher ${i}`, username: `user${i}`, url: `/user/researcher${i}`, matched: true }));
   const edges = [];
   for (let group = 0; group < 12; group++) {
     for (let a = 0; a < 10; a++) for (let b = a + 1; b < 10; b++) {
@@ -98,7 +98,7 @@ test('cached final coordinates survive metadata, filter, and input-order changes
 });
 
 test('cross-community records bring connected community centers closer', () => {
-  const nodes = Array.from({ length: 12 }, (_, i) => ({ id: `x${i}`, name: `Person ${i}`, url: '/', matched: true }));
+  const nodes = Array.from({ length: 12 }, (_, i) => ({ id: `x${i}`, name: `Person ${i}`, username: `user${i}`, url: '/', matched: true }));
   const edges = [];
   for (let group = 0; group < 2; group++) for (let a = 0; a < 6; a++) for (let b = a + 1; b < 6; b++) {
     edges.push({ source: nodes[group * 6 + a].id, target: nodes[group * 6 + b].id, count: 3 });

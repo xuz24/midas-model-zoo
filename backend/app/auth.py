@@ -1,8 +1,25 @@
+import hmac
+
+from flask import Blueprint, request, abort, session, redirect, url_for, current_app
+from google.oauth2 import id_token
+from google.auth.transport import requests as google_requests
+
 from functools import wraps
-from flask import g, abort
-from .database import db
-from .db_models import User
-from flask_wtf.csrf import CSRFProtect, exempt
+
+from flask import g
+
+from .database import db, csrf
+from .db_models import User, profile_picture_url
+
+auth_bp = Blueprint("auth", __name__, url_prefix="/auth")
+
+@auth_bp.before_app_request
+def load_current_user():
+    user_id = session.get("user_id")
+    g.user = db.session.get(User, user_id) if type(user_id) is int else None
+    if user_id is not None and g.user is None:
+        session.clear()
+
 
 def login_required(view):
     @wraps(view)
@@ -12,34 +29,24 @@ def login_required(view):
         return view(*args, **kwargs)
     return wrapped
 
+
 def admin_required(view):
     @wraps(view)
+    @login_required
     def wrapped(*args, **kwargs):
-        if g.user is None:
-            abort(401)
         if not g.user.is_admin:
             abort(403)
         return view(*args, **kwargs)
     return wrapped
 
-import hmac
-
-from flask import Blueprint, request, abort, session, redirect, url_for, current_app
-from google.oauth2 import id_token
-from google.auth.transport import requests as google_requests
-
-from .database import db
-from .db_models import User, profile_picture_url
-
-auth_bp = Blueprint("auth", __name__, url_prefix="/auth")
 
 def sign_in_user(user):
-    session.pop("pending_user", None)
-    session["username"] = user.username
+    session.clear()
+    session["user_id"] = user.id
     session["email"] = user.email
 
 @auth_bp.post("/google")
-@exempt
+@csrf.exempt
 def google_login():
     csrf_cookie = request.cookies.get("g_csrf_token")
     csrf_body = request.form.get("g_csrf_token")

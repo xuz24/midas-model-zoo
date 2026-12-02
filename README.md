@@ -154,6 +154,70 @@ links are added.
 - **Server fails to start:** inspect `.run/app.log`; `bin/app status` reports
   whether the background server is running.
 
+## Identity migration and security configuration
+
+Install the updated backend requirements, which include Flask-WTF. Stop the app
+and back up the configured database before upgrading. For the default SQLite
+database, with the app stopped, copy `instance/research.db` to a backup location.
+Use your actual database path if `DATABASE_URL` overrides the default.
+
+```sh
+bin/app stop
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m flask --app backend.app db upgrade
+.venv/bin/python -m flask --app backend.app db current
+bin/app start
+```
+
+The current migration head is `a14b62c8d901`. The upgrade preserves existing
+profiles, Google identities, links, usernames, and public `/user/<username>` URLs.
+It assigns each existing user a distinct integer primary key and retains unique
+constraints on username and Google subject. All existing users start with
+`is_admin=false`; academic `role` does not grant administrative access. Upgrade
+the database even when `DEMO_DATA=0`, which disables automatic demo migration.
+Do not reset an existing database to perform this upgrade.
+
+Manage administrative access locally through the Flask CLI:
+
+```sh
+.venv/bin/python -m flask --app backend.app grant-admin researcher_username
+.venv/bin/python -m flask --app backend.app revoke-admin researcher_username
+```
+
+These commands require an existing registered username and are repeatable.
+Administrative access is loaded from the database on each request, so revocation
+takes effect on the next request. `login_required` returns 401 for unauthenticated
+requests; `admin_required` also returns 403 for authenticated non-admins. These
+decorators are available in `backend.app.auth` for future protected endpoints.
+Profile setup continues to support a pending, Google-verified registration.
+
+Set `APP_ENV=development` (the default) for local HTTP use. A configured
+`FLASK_SECRET_KEY` keeps sessions valid across restarts; without one, development
+generates a temporary key. `SESSION_COOKIE_SECURE=true` can enable HTTPS-only
+cookies in development.
+
+For production, set `APP_ENV=production` and a persistent, private
+`FLASK_SECRET_KEY` in the deployment environment. Startup fails without that key.
+Generate it once with `python -c 'import secrets; print(secrets.token_hex(32))'`
+and retain it across deployments. Production requires HTTPS: session cookies
+always use Secure, HttpOnly, and SameSite=Lax. Development also uses HttpOnly and
+SameSite=Lax. Keep Flask debug mode disabled in production.
+
+Breaking changes: authenticated sessions now identify accounts using `user_id`;
+older username-based sessions require signing in again. Usernames cannot change
+after registration while YAML authorship still refers to them. Graph IDs and
+edge endpoints are strings containing database IDs; usernames remain separate
+display/link fields. Downgrading the identity migration removes the assigned
+integer IDs; re-upgrading may assign different IDs, so avoid this once other
+data depends on those identities.
+
+Flask-WTF protects application POST/PUT/PATCH/DELETE requests. Profile and logout
+forms include CSRF tokens; programmatic requests must supply a valid token in
+`csrf_token` or the `X-CSRFToken` header. Only `/auth/google` is exempt from this
+application token: it retains Google's cookie/form `g_csrf_token` comparison and
+Google ID-token verification. The research submission page remains a preview;
+this task adds no record persistence or submission handlers.
+
 ## Reset the database
 
 Run `bin/db reset` to delete all tables and data in the configured database and
