@@ -12,20 +12,17 @@ import yaml
 RECORDS_ROOT = Path(__file__).resolve().parents[2] / "records"
 KINDS = ("models", "datasets", "papers", "software")
 
-
 def author_username(author):
     """Recognize explicit account credits; ordinary author names stay unlinked."""
     if isinstance(author, str) and re.fullmatch(r'@[a-zA-Z][a-zA-Z0-9_]{2,29}', author):
         return author[1:].lower()
     return None
 
-
 def safe_url(value):
     if not isinstance(value, str):
         return None
     parsed = urlsplit(value)
     return value if parsed.scheme in {"http", "https"} and parsed.netloc else None
-
 
 def load_records(kind):
     if kind not in KINDS:
@@ -60,7 +57,6 @@ def load_records(kind):
             raise ValueError(f"Invalid record {path}: {exc}") from exc
     return records
 
-
 def catalog_entries(kind):
     entries = []
     for record in load_records(kind):
@@ -81,14 +77,12 @@ def catalog_entries(kind):
         entries.append(entry)
     return entries
 
-
 def research_entries():
     artifact_types = dict(models='Model', datasets='Dataset', papers='Paper', software='Code')
     return [dict(id=f"{kind}-{entry['id']}", title=entry['title'], description=entry['description'],
                  category=entry['category'], researcher=entry['owner'], tags=entry['tags'],
                  artifacts=[artifact_types[kind]], detail_url=entry['detail_url'], updated=entry['updated'])
             for kind in KINDS for entry in catalog_entries(kind)]
-
 
 def _research_signature():
     """Check metadata only; file additions, edits and removals invalidate the index."""
@@ -99,7 +93,6 @@ def _research_signature():
             stat = path.stat()
             files.append((str(path), stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size))
     return str(RECORDS_ROOT.resolve()), tuple(files)
-
 
 @lru_cache(maxsize=1)
 def _researcher_index(signature):
@@ -126,30 +119,22 @@ def _researcher_index(signature):
                 counts.update(authors - {username})
     return index
 
-
 def researcher_profile_data(username):
     """Reuse the current index, returning an isolated copy for this request."""
     return deepcopy(_researcher_index(_research_signature()).get(username.lower(), ([], Counter())))
-
 
 def researcher_records(username):
     """Find explicit username credits across catalogs without matching names."""
     return researcher_profile_data(username)[0]
 
-
-def researcher_edges(user_ids):
-    """Resolve YAML username credits to stable graph IDs for registered coauthors.
-
-    user_ids maps current usernames to their database IDs. Account data is never
-    cached with the YAML index.
-    """
-    registered = set(user_ids)
+def researcher_edges(usernames):
+    """One undirected edge per pair of registered coauthors, weighted by records."""
+    registered = set(usernames)
     index = _researcher_index(_research_signature())
-    return [dict(source=str(user_ids[username]), target=str(user_ids[other]), count=count)
+    return [dict(source=username, target=other, count=count)
             for username in sorted(registered)
             for other, count in sorted(index.get(username, ([], {}))[1].items())
             if other in registered and username < other]
-
 
 def record_details(kind, record):
     """Render all supplied fields, resolving known cross-record references."""
