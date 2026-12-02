@@ -1,3 +1,4 @@
+import hmac
 from flask import Blueprint, request, abort, session, redirect, url_for, current_app
 from flask import g
 from google.oauth2 import id_token
@@ -8,7 +9,7 @@ from .db_models import User, profile_picture_url
 
 auth_bp = Blueprint("auth", __name__, url_prefix="/auth")
 
-@auth_bp.before_request
+@auth_bp.before_app_request
 def load_current_user():
     user_id = session.get("user_id")
     g.user = (
