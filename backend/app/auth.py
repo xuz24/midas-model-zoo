@@ -2,6 +2,7 @@ from functools import wraps
 from flask import g, abort
 from .database import db
 from .db_models import User
+from flask_wtf.csrf import CSRFProtect, exempt
 
 def login_required(view):
     @wraps(view)
@@ -20,6 +21,7 @@ def admin_required(view):
             abort(403)
         return view(*args, **kwargs)
     return wrapped
+
 import hmac
 
 from flask import Blueprint, request, abort, session, redirect, url_for, current_app
@@ -31,14 +33,13 @@ from .db_models import User, profile_picture_url
 
 auth_bp = Blueprint("auth", __name__, url_prefix="/auth")
 
-
 def sign_in_user(user):
     session.pop("pending_user", None)
     session["username"] = user.username
     session["email"] = user.email
 
-
 @auth_bp.post("/google")
+@exempt
 def google_login():
     csrf_cookie = request.cookies.get("g_csrf_token")
     csrf_body = request.form.get("g_csrf_token")
@@ -83,7 +84,6 @@ def google_login():
         db.session.commit()
     sign_in_user(db_user)
     return redirect(url_for("home"))
-
 
 @auth_bp.post("/logout")
 def logout():
