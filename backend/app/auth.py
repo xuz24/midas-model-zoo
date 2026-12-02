@@ -1,6 +1,5 @@
-import hmac
-
 from flask import Blueprint, request, abort, session, redirect, url_for, current_app
+from flask import g
 from google.oauth2 import id_token
 from google.auth.transport import requests as google_requests
 
@@ -9,13 +8,21 @@ from .db_models import User, profile_picture_url
 
 auth_bp = Blueprint("auth", __name__, url_prefix="/auth")
 
+@auth_bp.before_request
+def load_current_user():
+    user_id = session.get("user_id")
+    g.user = (
+        db.session.get(User, user_id)
+        if user_id is not None
+        else None
+    )
+    if user_id is not None and g.user is None:
+        session.clear()
 
 def sign_in_user(user):
     session.pop("pending_user", None)
-    session["id"] = user.id
-    session["username"] = user.username
+    session["user_id"] = user.id
     session["email"] = user.email
-
 
 @auth_bp.post("/google")
 def google_login():
@@ -62,7 +69,6 @@ def google_login():
         db.session.commit()
     sign_in_user(db_user)
     return redirect(url_for("home"))
-
 
 @auth_bp.post("/logout")
 def logout():
