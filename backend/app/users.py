@@ -16,12 +16,7 @@ from .records import researcher_profile_data, researcher_edges
 users_bp = Blueprint("users", __name__)
 
 def current_user():
-    user = db.session.get(User, session["id"])
-    if user is None:
-        session.clear()
-        abort(401)
-    return user
-
+    return g.user
 
 @users_bp.get("/users")
 def directory():
@@ -73,49 +68,50 @@ def directory():
         ordering.insert(0, User.created_at.desc())
     all_users = db.session.execute(db.select(User).order_by(User.username)).scalars().all()
     directory_data = dict(researchers=[dict(username=user.username, name=user.name or user.username,
-                                          institution=user.institution or '', role=user.role or '',
-                                          bio=user.bio or '', tags=user.interest_list, avatar_url=user.avatar_url,
-                                          created_at=user.created_at.isoformat() if user.created_at else '',
-                                          url=url_for('users.user', username=user.username)) for user in all_users],
-                          edges=researcher_edges(user.username for user in all_users))
+                                           institution=user.institution or '', role=user.role or '',
+                                           bio=user.bio or '', tags=user.interest_list, avatar_url=user.avatar_url,
+                                           created_at=user.created_at.isoformat() if user.created_at else '',
+                                           url=url_for('users.user', username=user.username)) for user in all_users],
+                           edges=researcher_edges(user.username for user in all_users))
     graph_data = None
     researchers = []
     if graph_view:
         matched = set(db.session.execute(statement.with_only_columns(User.username)).scalars())
         graph_data = dict(nodes=[dict(id=user.username, name=user.name or user.username,
-                                     url=url_for('users.user', username=user.username), matched=user.username in matched)
-                                 for user in all_users], edges=directory_data['edges'])
+                                      url=url_for('users.user', username=user.username), matched=user.username in matched)
+                                  for user in all_users], edges=directory_data['edges'])
     else:
         researchers = db.session.execute(statement.order_by(*ordering)
-                                        .offset((page - 1) * per_page).limit(per_page)).scalars().all()
+                                         .offset((page - 1) * per_page).limit(per_page)).scalars().all()
     return render_template("users.html", researchers=researchers, query=query,
-                           selected_filters=selected, filter_groups=[dict(key=key, label=label,
-                           options=sorted(facets[key].values(), key=lambda option: option['value'].casefold()))
-                           for key, label in (('tag', 'Tags'), ('institution', 'Institutions'), ('role', 'Roles'))],
-                           directory_url=directory_url, directory_total=len(metadata), sort=sort,
-                           has_filters=bool(query or any(selected.values())),
-                           total=total, page=page, pages=pages,
-                           graph_view=graph_view, graph_data=graph_data, directory_data=directory_data,
-                           title="Researchers | Michigan Research Hub")
-
+                            selected_filters=selected, filter_groups=[dict(key=key, label=label,
+                            options=sorted(facets[key].values(), key=lambda option: option['value'].casefold()))
+                            for key, label in (('tag', 'Tags'), ('institution', 'Institutions'), ('role', 'Roles'))],
+                            directory_url=directory_url, directory_total=len(metadata), sort=sort,
+                            has_filters=bool(query or any(selected.values())),
+                            total=total, page=page, pages=pages,
+                            graph_view=graph_view, graph_data=graph_data, directory_data=directory_data,
+                            title="Researchers | Michigan Research Hub")
 
 @users_bp.get("/users/graph")
 def graph():
     return redirect(url_for('users.directory', **{**request.args.to_dict(flat=False), 'view': 'graph'}))
 
-
 @users_bp.get("/profile")
 def profile():
     if session.get("pending_user"):
         return redirect(url_for("users.setup_profile"))
-    if session.get("id") is None:
+    if g.user is None:
         return redirect(url_for("home"))
-    user = current_user()
-    return redirect(url_for("users.user", username=user.username))
+    return redirect(url_for("users.user", username=g.user.username))
 
 @users_bp.get("/user/<username>")
 def user(username):
-    user = db.session.get(User, username.lower())
+    user = db.session.scalar(
+        db.select(User).where(
+            User.username == username.lower()
+        )
+    )
     if user is None:
         abort(404)
     if username != user.username:
@@ -127,20 +123,20 @@ def user(username):
                          for collaborator in db.session.execute(
                              db.select(User).where(User.username.in_(shared_counts))).scalars()]
         collaborators.sort(key=lambda item: (-item['count'],
-                                             (item['user'].name or item['user'].username).casefold(),
-                                             item['user'].username))
+                                              (item['user'].name or item['user'].username).casefold(),
+                                              item['user'].username))
     return render_template("profile.html", user=user, interests=user.interest_list,
-                           research_groups=research_groups, collaborators=collaborators,
-                           is_owner=session.get("id") == user.id,
-                           title=f"{user.name or 'Researcher'} | Michigan Research Hub")
+                            research_groups=research_groups, collaborators=collaborators,
+                            is_owner=g.user and g.user.id == user.id,
+                            title=f"{user.name or 'Researcher'} | Michigan Research Hub")
 
 @users_bp.route("/setup-profile", methods=["GET", "POST"])
 def setup_profile():
     pending = session.get("pending_user")
-    if session.get("id") is None and not pending:
+    if g.user is None and not pending:
         return redirect(url_for("home"))
 
-    user = current_user() if session.get("id") else User(**pending)
+    user = g.user if g.user else User(**pending)
     # A second tab may already have completed this Google account's setup.
     if pending:
         existing = db.session.execute(db.select(User).filter_by(
@@ -159,7 +155,7 @@ def setup_profile():
         fields = {name: request.form.get(name, "").strip() for name in fields}
         additional_links = []
         for label, url in zip_longest(request.form.getlist("additional_link_label"),
-                                      request.form.getlist("additional_link_url"), fillvalue=""):
+                                       request.form.getlist("additional_link_url"), fillvalue=""):
             label, url = label.strip(), url.strip()
             if not label and not url:
                 continue
