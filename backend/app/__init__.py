@@ -4,6 +4,7 @@ import secrets
 from pathlib import Path
 
 from flask import Flask, abort, redirect, render_template, url_for
+from flask_wtf.csrf import CSRFProtect
 from dotenv import load_dotenv
 
 from .records import catalog_entries, KINDS, load_records, research_entries, record_details
@@ -24,12 +25,24 @@ app = Flask(
     static_folder=str(frontend / "static"),
 )
 
-app.config["SECRET_KEY"] = os.environ.get("FLASK_SECRET_KEY") or secrets.token_hex(32)
+# Production Configuration
+app.config["SECRET_KEY"] = os.environ.get("FLASK_SECRET_KEY")
+if not app.config["SECRET_KEY"]:
+    app.config["SECRET_KEY"] = secrets.token_hex(32)
+
 app.config["GOOGLE_CLIENT_ID"] = os.environ.get("GOOGLE_CLIENT_ID", "")
 app.config["SQLALCHEMY_DATABASE_URI"] = os.environ.get(
     "DATABASE_URL",
     "sqlite:///research.db"
 )
+
+# CSRF Protection
+csrf = CSRFProtect(app)
+
+# Session Security
+app.config["SESSION_COOKIE_SECURE"] = os.environ.get("SESSION_COOKIE_SECURE", "False").lower() == "true"
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 
 db.init_app(app)
 migrate.init_app(app, db)
@@ -39,7 +52,6 @@ app.register_blueprint(users_bp)
 
 from .demo import prepare_demo
 app.cli.add_command(prepare_demo)
-
 
 @app.context_processor
 def frontend_assets():
@@ -54,35 +66,29 @@ def frontend_assets():
 def home():
     return render_template("home.html", title="Michigan Research Hub", research=research_entries())
 
-
 def render_catalog(kind):
     catalog_title = kind.capitalize()
     singular = kind[:-1] if kind != "software" else kind
     share_label = "Share software" if kind == "software" else f"Share a {singular}"
     return render_template("catalog.html", title=f"{catalog_title} | Michigan Research Hub",
-                           kind=kind, catalog_title=catalog_title, share_label=share_label,
-                           introduction="", entries=catalog_entries(kind))
-
+                            kind=kind, catalog_title=catalog_title, share_label=share_label,
+                            introduction="", entries=catalog_entries(kind))
 
 @app.get("/models")
 def models():
     return render_catalog("models")
 
-
 @app.get("/datasets")
 def datasets():
     return render_catalog("datasets")
-
 
 @app.get("/papers")
 def papers():
     return render_catalog("papers")
 
-
 @app.get("/software")
 def software():
     return render_catalog("software")
-
 
 @app.get("/<kind>/<record_id>")
 def record_detail(kind, record_id):
@@ -100,17 +106,15 @@ def record_detail(kind, record_id):
             for value in (record.get(key) if isinstance(record.get(key), list) else [record.get(key)])
             if value]
     return render_template("record.html", title=record.get('title', record.get('name')),
-                           author_values=next((field['values'] for field in fields if field['key'] == 'authors'), []),
-                           kind=kind, record=record, tags=tags, repository=repository, github_path=github_path,
-                           detail_fields=[field for field in fields if field['key'] not in resource_keys | related_keys | {'last_updated', 'tags', 'description', 'known_limitations'}],
-                           resource_fields=[field for field in fields if field['key'] in resource_keys],
-                           related_fields=[field for field in fields if field['key'] in related_keys])
-
+                            author_values=next((field['values'] for field in fields if field['key'] == 'authors'), []),
+                            kind=kind, record=record, tags=tags, repository=repository, github_path=github_path,
+                            detail_fields=[field for field in fields if field['key'] not in resource_keys | related_keys | {'last_updated', 'tags', 'description', 'known_limitations'}],
+                            resource_fields=[field for field in fields if field['key'] in resource_keys],
+                            related_fields=[field for field in fields if field['key'] in related_keys])
 
 @app.get("/submit")
 def submit_research():
     return render_template("submit.html", title="Submit Research | Michigan Research Hub")
-
 
 @app.get("/coming-soon/<feature>")
 def coming_soon(feature):
@@ -133,4 +137,3 @@ def coming_soon(feature):
         abort(404)
     title, description = features[feature]
     return render_template("placeholder.html", title=title, description=description)
-
