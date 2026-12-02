@@ -24,6 +24,7 @@
     <p class="profile-hint">Your name and a unique username are required. You can edit your profile anytime. Your username cannot be changed after registration.</p>
   </aside>
   <form class="submission-fields profile-card" action="{{ url_for('users.setup_profile', edit='1') if editing else url_for('users.setup_profile') }}" method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     {% if errors %}<p class="profile-error-summary" role="alert">Please check the highlighted fields below.</p>{% endif %}
     <fieldset>
       <legend><span class="submission-step">01</span> The essentials</legend>
